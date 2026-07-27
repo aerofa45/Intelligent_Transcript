@@ -1,0 +1,10 @@
+.git
+.github
+__pycache__
+*.pyc
+.env
+.venv
+.pytest_cache
+.ruff_cache
+*-full-transcript.txt
+

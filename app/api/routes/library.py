@@ -1,7 +1,7 @@
 import re
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,7 @@ from app.schemas.library import (
     SearchHit,
     SearchRequest,
 )
+from app.services.cache import cache_key, get_cached_json, set_cached_json
 from app.services.search import semantic_search
 from app.services.youtube import YouTubeClient
 from app.tasks.process import process_collection
@@ -36,9 +37,22 @@ def _timestamp(seconds: float) -> str:
 
 
 @router.post("/discover", response_model=list[Candidate])
-async def discover(payload: DiscoveryRequest, user: User = Depends(get_current_user)):
+async def discover(
+    payload: DiscoveryRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+):
+    settings = get_settings()
+    key = cache_key("discovery", payload.query.strip().casefold(), payload.max_results)
+    cached = await get_cached_json(request.app.state.redis, "discovery", key)
+    if cached is not None:
+        return cached
     try:
-        return await YouTubeClient.from_settings().discover(payload.query, payload.max_results)
+        rows = await YouTubeClient.from_settings().discover(payload.query, payload.max_results)
+        await set_cached_json(
+            request.app.state.redis, "discovery", key, rows, settings.discovery_cache_seconds
+        )
+        return rows
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except httpx.HTTPStatusError as exc:
@@ -243,10 +257,26 @@ async def job_status(
 @router.post("/search", response_model=list[SearchHit])
 async def search(
     payload: SearchRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await semantic_search(db, user.id, payload.query, payload.collection_id, payload.limit)
+    settings = get_settings()
+    key = cache_key(
+        "search",
+        user.id,
+        payload.query.strip().casefold(),
+        payload.collection_id,
+        payload.limit,
+    )
+    cached = await get_cached_json(request.app.state.redis, "search", key)
+    if cached is not None:
+        return cached
+    rows = await semantic_search(db, user.id, payload.query, payload.collection_id, payload.limit)
+    await set_cached_json(
+        request.app.state.redis, "search", key, rows, settings.search_cache_seconds
+    )
+    return rows
 
 
 @router.get("/collections")

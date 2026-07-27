@@ -5,6 +5,7 @@ import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from app.core.config import get_settings
+from app.core.metrics import YOUTUBE_REQUEST_SECONDS
 
 BASE = "https://www.googleapis.com/youtube/v3"
 
@@ -33,10 +34,11 @@ class YouTubeClient:
     )
     async def _request(self, endpoint: str, params: dict) -> dict:
         params["key"] = self.api_key
-        async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.get(f"{BASE}/{endpoint}", params=params)
-            response.raise_for_status()
-            return response.json()
+        with YOUTUBE_REQUEST_SECONDS.labels(endpoint).time():
+            async with httpx.AsyncClient(timeout=30) as client:
+                response = await client.get(f"{BASE}/{endpoint}", params=params)
+                response.raise_for_status()
+                return response.json()
 
     @staticmethod
     def parse_url(value: str) -> tuple[str, str] | None:

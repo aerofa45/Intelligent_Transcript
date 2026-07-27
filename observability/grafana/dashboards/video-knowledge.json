@@ -1,0 +1,17 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "panels": [
+    {"type":"timeseries","title":"HTTP requests / second","targets":[{"expr":"sum(rate(http_requests_total[5m])) by (status)","legendFormat":"{{status}}"}],"gridPos":{"x":0,"y":0,"w":12,"h":8}},
+    {"type":"timeseries","title":"YouTube API p95 latency","targets":[{"expr":"histogram_quantile(0.95, sum(rate(youtube_request_duration_seconds_bucket[5m])) by (le, endpoint))","legendFormat":"{{endpoint}}"}],"gridPos":{"x":12,"y":0,"w":12,"h":8}},
+    {"type":"timeseries","title":"Cache operations","targets":[{"expr":"sum(rate(cache_operations_total[5m])) by (namespace, result)","legendFormat":"{{namespace}} {{result}}"}],"gridPos":{"x":0,"y":8,"w":12,"h":8}},
+    {"type":"timeseries","title":"Transcript outcomes","targets":[{"expr":"sum(rate(transcript_processing_outcomes_total[5m])) by (outcome)","legendFormat":"{{outcome}}"}],"gridPos":{"x":12,"y":8,"w":12,"h":8}}
+  ],
+  "schemaVersion": 41,
+  "tags": ["video-knowledge"],
+  "templating": {"list": []},
+  "time": {"from":"now-6h","to":"now"},
+  "title": "Video Knowledge Overview",
+  "uid": "video-knowledge-overview",
+  "version": 1
+}

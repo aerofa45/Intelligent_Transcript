@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     transcript_batch_size: int = 10
     transcript_batch_break_min_seconds: float = 90
     transcript_batch_break_max_seconds: float = 180
+    discovery_cache_seconds: int = 300
+    search_cache_seconds: int = 60
 
     @property
     def origins(self) -> list[str]:

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, select
 
 from app.core.config import get_settings
+from app.core.metrics import TRANSCRIPT_OUTCOMES
 from app.db.session import SessionLocal
 from app.models.collection import Collection
 from app.models.job import ProcessingJob
@@ -114,6 +115,7 @@ async def _process_video(video_id: str, skip_unavailable: bool) -> str:
             video.transcript_status = "completed"
             video.error_message = None
             await db.commit()
+        TRANSCRIPT_OUTCOMES.labels("completed").inc()
         return "completed"
     except Exception as exc:
         error = str(exc)
@@ -129,6 +131,7 @@ async def _process_video(video_id: str, skip_unavailable: bool) -> str:
                 video.transcript_status = "retry_wait" if outcome == "blocked" else outcome
                 video.error_message = error[:2000]
                 await db.commit()
+        TRANSCRIPT_OUTCOMES.labels(outcome).inc()
         return outcome
 
 

@@ -252,7 +252,39 @@ See `.env.example` for every setting. Important groups include:
 Tests live in `tests/` and cover URL parsing, transcript chunking, local embeddings, block versus
 unavailable classification, exponential retry timing, and pacing/batch breaks.
 
-The current verified MVP result is 12 passing tests with clean Ruff checks.
+CI runs lint, tests, and a Docker image build on pushes and pull requests. Local API-contract
+tests verify the required routes and the read-only Action boundary. Redis cache tests verify
+stable tenant-scoped keys and JSON round trips.
+
+For local load testing, install `.[load]`, set `LOAD_TEST_TOKEN` to a test user's JWT, and run:
+
+```powershell
+locust -f tests/load/locustfile.py --host http://localhost:8000
+```
+
+This profile exercises only stored transcript search and collection reads. Do not load-test
+YouTube discovery or transcript retrieval.
+
+Run the zero-cost local embedding micro-benchmark with:
+
+```powershell
+python -m scripts.benchmark_embeddings --iterations 1000
+```
+
+## Local observability
+
+The API exports Prometheus metrics for HTTP requests, cache operations, YouTube latency, and
+transcript outcomes. Start the optional local stack with:
+
+```powershell
+docker compose --profile observability up -d
+```
+
+- Prometheus: `http://localhost:9090`
+- Grafana: `http://localhost:3000`
+- Provisioned dashboard: **Video Knowledge Overview**
+
+The default Grafana password is for local development only; override it before shared use.
 
 ## Git recovery
 
@@ -284,3 +316,4 @@ and legal review. For high-volume transcript retrieval, consider an approved pro
 optional rotating residential proxy only after explicit cost approval.
 
 For a compact architecture-only reference, see [ARCHITECTURE.md](ARCHITECTURE.md).
+For the measured scale-out path and tradeoffs, see [SCALING.md](SCALING.md).

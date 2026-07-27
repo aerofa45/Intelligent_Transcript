@@ -5,19 +5,19 @@ import structlog
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
 from sqlalchemy import text
 
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.core.metrics import HTTP_REQUESTS
 from app.core.rate_limit import enforce_rate_limit
 from app.db.session import engine
 
 configure_logging()
 log = structlog.get_logger()
-REQUESTS = Counter("http_requests_total", "HTTP requests", ["method", "path", "status"])
 
 
 @asynccontextmanager
@@ -57,7 +57,7 @@ async def middleware(request: Request, call_next):
             status_code=500, content={"detail": "Internal server error", "request_id": request_id}
         )
     response.headers["X-Request-ID"] = request_id
-    REQUESTS.labels(request.method, request.url.path, response.status_code).inc()
+    HTTP_REQUESTS.labels(request.method, request.url.path, response.status_code).inc()
     return response
 
 
