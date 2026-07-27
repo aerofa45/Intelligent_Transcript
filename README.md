@@ -303,6 +303,12 @@ git diff mvp-1
 The immutable `mvp-1` tag identifies the original working MVP checkpoint. Ask before restoring
 it because rollback commands can discard later uncommitted changes.
 
+## Documentation maintenance rule
+
+`AGENTS.md` requires future code and configuration changes to be checked against this README and
+`ARCHITECTURE.md`. Any affected workflow, component, route, schema, job behavior, configuration,
+operations, test process, or scaling guidance must be documented in the same change.
+
 ## Data and generated exports
 
 - Source code is in this repository.
