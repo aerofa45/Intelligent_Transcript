@@ -5,9 +5,8 @@ searchable transcript library. A user reviews YouTube matches, explicitly confir
 correct source, follows background-processing progress, searches timestamped passages,
 and downloads complete stored transcripts as text files.
 
-This source state is saved in Git on branch `main`, commit `996e234`, with the recoverable
-tag `mvp-1`. Later documentation commits may appear after that tag; `mvp-1` always points
-to the original working checkpoint.
+The repository keeps recoverable Git milestones: `mvp-1` for the original working backend and
+`mvp-2` for the redesigned frontend. Later engineering work remains separate from those tags.
 
 ## User process
 
