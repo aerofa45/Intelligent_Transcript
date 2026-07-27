@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     action_user_email: str = ""
     database_url: str
     redis_url: str
+    celery_broker_url: str = ""
+    celery_result_backend: str = ""
+    database_pool_size: int = 10
+    database_max_overflow: int = 20
+    database_pool_timeout_seconds: int = 30
     youtube_api_key: str = ""
     openai_api_key: str = ""
     embedding_model: str = "text-embedding-3-small"

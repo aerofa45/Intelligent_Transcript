@@ -24,9 +24,14 @@ log = structlog.get_logger()
 async def lifespan(app: FastAPI):
     settings = get_settings()
     app.state.redis = Redis.from_url(settings.redis_url, decode_responses=True)
+    app.state.queue_redis = Redis.from_url(
+        settings.celery_broker_url or settings.redis_url, decode_responses=True
+    )
     await app.state.redis.ping()
+    await app.state.queue_redis.ping()
     yield
     await app.state.redis.aclose()
+    await app.state.queue_redis.aclose()
 
 
 settings = get_settings()
@@ -72,6 +77,7 @@ async def live():
 @app.get("/health/ready")
 async def ready(request: Request):
     await request.app.state.redis.ping()
+    await request.app.state.queue_redis.ping()
     async with engine.connect() as connection:
         await connection.execute(text("SELECT 1"))
     return {"status": "ready"}

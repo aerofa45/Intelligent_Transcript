@@ -47,6 +47,9 @@ app = ["web/*"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 pythonpath = ["."]
+markers = [
+  "integration: requires the live Docker stack",
+]
 
 [tool.ruff]
 line-length = 100

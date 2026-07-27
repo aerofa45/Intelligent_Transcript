@@ -5,8 +5,8 @@
 - `nginx`: local reverse proxy on port 80.
 - `api`: FastAPI application and static browser UI on port 8000.
 - `worker`: Celery transcript-processing worker.
-- `redis`: Celery broker/result backend, API rate limits, discovery cache, and
-  tenant-scoped search cache.
+- `redis`: disposable API rate limits, discovery/search caches, and transcript circuit state.
+- `redis-queue`: isolated Celery broker/result storage for durable job traffic.
 - `postgres`: PostgreSQL 16 with pgvector; durable application and transcript data.
 - `prometheus` (optional profile): scrapes application metrics on port 9090.
 - `grafana` (optional profile): serves a provisioned local dashboard on port 3000.
@@ -81,6 +81,13 @@ search responses intentionally return only the most relevant segment.
 `skip_unavailable`, `current_position`, `retry_count`, `next_retry_at`,
 `error_message`, `created_at`, `updated_at`
 
+## Database access and pagination
+
+- SQLAlchemy pool size, overflow, and acquisition timeout are configurable.
+- Collections are indexed by `(owner_id, created_at)` and returned with bounded pagination.
+- Videos are indexed by `(collection_id, position)` and returned with bounded pagination.
+- Job history is indexed by `(collection_id, created_at)`.
+
 ## Caching design
 
 - Discovery keys contain normalized query text and result count; default TTL: 300 seconds.
@@ -101,12 +108,20 @@ search responses intentionally return only the most relevant segment.
   retry after the remaining cooldown.
 - Retry intervals start at six hours and exponentially increase to a 24-hour cap.
 
+## Queue isolation
+
+- Celery broker/result data uses `redis-queue`, separate from evictable caches and rate limits.
+- Transcript jobs route explicitly to the `transcripts` queue.
+- The local worker consumes only that queue with concurrency 1 for provider safety.
+- Future metadata, embedding, and maintenance queues can scale without raising transcript
+  concurrency.
+
 ## Observability design
 
 - Structured JSON logs carry request IDs and route context.
 - `/metrics` exports HTTP counts, cache operations, YouTube latency histograms, and transcript
   outcomes.
-- `/health/live` verifies the process; `/health/ready` verifies Redis and PostgreSQL.
+- `/health/live` verifies the process; `/health/ready` verifies both Redis roles and PostgreSQL.
 - `observability/` provisions Prometheus and the **Video Knowledge Overview** Grafana dashboard.
 
 ## Verification and scaling design
@@ -114,6 +129,7 @@ search responses intentionally return only the most relevant segment.
 - `.github/workflows/ci.yml` runs Ruff, pytest, and a Docker image build without deployment.
 - Tests cover transcript grouping, embeddings, URL parsing, retry behavior, pacing, caching, and
   the API contract/read-only Action boundary.
+- Optional integration tests call the real Docker health, metrics, and OpenAPI endpoints.
 - `tests/load/locustfile.py` load-tests stored reads only; it deliberately does not load-test
   YouTube.
 - `scripts/benchmark_embeddings.py` benchmarks the local embedding fallback.

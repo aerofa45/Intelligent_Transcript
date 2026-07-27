@@ -8,6 +8,11 @@ services:
       ACTION_USER_EMAIL: ${ACTION_USER_EMAIL:-}
       DATABASE_URL: postgresql+asyncpg://video:video@postgres:5432/video
       REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis-queue:6379/0
+      CELERY_RESULT_BACKEND: redis://redis-queue:6379/1
+      DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-10}
+      DATABASE_MAX_OVERFLOW: ${DATABASE_MAX_OVERFLOW:-20}
+      DATABASE_POOL_TIMEOUT_SECONDS: ${DATABASE_POOL_TIMEOUT_SECONDS:-30}
       YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8000}
@@ -25,6 +30,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
+      redis-queue: {condition: service_healthy}
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers"
     ports: ["8000:8000"]
     healthcheck:
@@ -40,7 +46,8 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
-    command: celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --concurrency=1
+      redis-queue: {condition: service_healthy}
+    command: celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --concurrency=1 -Q transcripts
     restart: unless-stopped
 
   postgres:
@@ -61,6 +68,17 @@ services:
     image: redis:7-alpine
     command: redis-server --appendonly yes
     volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis-queue:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes: ["redis_queue_data:/data"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -107,5 +125,6 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  redis_queue_data:
   prometheus_data:
   grafana_data:

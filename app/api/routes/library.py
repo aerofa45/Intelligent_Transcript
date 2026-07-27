@@ -1,7 +1,8 @@
 import re
+from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -281,6 +282,8 @@ async def search(
 
 @router.get("/collections")
 async def list_collections(
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -290,6 +293,8 @@ async def list_collections(
                 select(Collection)
                 .where(Collection.owner_id == user.id)
                 .order_by(Collection.created_at.desc())
+                .limit(limit)
+                .offset(offset)
             )
         )
         .scalars()
@@ -311,6 +316,8 @@ async def list_collections(
 @router.get("/collections/{collection_id}/videos")
 async def list_videos(
     collection_id: str,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -320,7 +327,11 @@ async def list_videos(
     videos = (
         (
             await db.execute(
-                select(Video).where(Video.collection_id == collection.id).order_by(Video.position)
+                select(Video)
+                .where(Video.collection_id == collection.id)
+                .order_by(Video.position)
+                .limit(limit)
+                .offset(offset)
             )
         )
         .scalars()

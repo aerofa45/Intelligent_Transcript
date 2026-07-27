@@ -18,3 +18,10 @@ def test_required_health_and_library_routes_exist():
     assert "/api/v1/library/discover" in paths
     assert "/api/v1/library/search" in paths
     assert "/api/v1/library/collections/{collection_id}/transcript.txt" in paths
+
+
+def test_collection_lists_have_bounded_pagination():
+    operation = app.openapi()["paths"]["/api/v1/library/collections"]["get"]
+    parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
+    assert parameters["limit"]["schema"]["maximum"] == 100
+    assert parameters["offset"]["schema"]["minimum"] == 0

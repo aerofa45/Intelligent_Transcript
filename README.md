@@ -81,12 +81,18 @@ Main route groups:
 | `/health/live`, `/health/ready` | None | Container health checks |
 | `/metrics` | Internal | Prometheus metrics |
 
+Collection and video list routes accept bounded `limit` and `offset` parameters. Defaults
+preserve the browser workflow while preventing unbounded tenant queries.
+
 ### PostgreSQL and pgvector
 
 Locations: `app/models/`, `app/db/`, and `alembic/versions/`
 
 PostgreSQL is the durable source of truth. Docker stores it in the named `postgres_data`
 volume; Git does not contain the database contents.
+
+The async connection pool has configurable size, overflow, and acquisition timeout. Composite
+indexes support paginated owner collections, ordered collection videos, and job history.
 
 ```text
 users 1 ── * collections 1 ── * videos 1 ── * transcript_segments
@@ -149,12 +155,14 @@ Schema changes are versioned by Alembic:
 - `0001_initial`: users, collections, videos, jobs, transcript segments, and pgvector index.
 - `0002_skip_unavailable`: per-job unavailable-caption behavior.
 - `0003_resumable_jobs`: checkpoint position and scheduled retry state.
+- `0004_scaling_indexes`: composite indexes for paginated tenant, video, and job reads.
 
 ### Redis and Celery
 
 Locations: `app/tasks/celery_app.py` and `app/tasks/process.py`
 
-- Redis carries Celery messages and stores API rate-limit counters.
+- `redis-queue` carries Celery broker/result data. The separate `redis` service stores disposable
+  caches, API rate limits, and transcript circuit state, so cache eviction cannot remove jobs.
 - Celery acknowledges work late, tracks task state, limits task duration, and processes with
   low prefetch so one worker does not reserve too many playlists.
 - Each completed transcript is committed before moving to the next video.
@@ -170,6 +178,8 @@ Locations: `app/tasks/celery_app.py` and `app/tasks/process.py`
 - Retries begin after six hours and increase exponentially up to 24 hours. These conservative
   values are configurable through environment variables.
 - A playlist already queued, running, or retrying cannot be queued again.
+- Transcript tasks route to a dedicated `transcripts` queue so future metadata, embedding, or
+  maintenance queues can scale independently.
 
 Typical state flow:
 
@@ -247,6 +257,7 @@ See `.env.example` for every setting. Important groups include:
 
 - Security: `SECRET_KEY`, `ACTION_API_KEY`, `ACTION_USER_EMAIL`, `ALLOWED_ORIGINS`.
 - Infrastructure: `DATABASE_URL`, `REDIS_URL`, `PUBLIC_BASE_URL`.
+- Scaling: `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, and database pool settings.
 - Providers: `YOUTUBE_API_KEY`, optional `OPENAI_API_KEY`.
 - Processing: retry limits, request delay range, batch size, and batch-break range.
 - Limits: playlist size, upload size, token lifetime, and API rate limit.
@@ -259,6 +270,13 @@ unavailable classification, exponential retry timing, and pacing/batch breaks.
 CI runs lint, tests, and a Docker image build on pushes and pull requests. Local API-contract
 tests verify the required routes and the read-only Action boundary. Redis cache tests verify
 stable tenant-scoped keys and JSON round trips.
+
+Run smoke tests against the real local Docker services with:
+
+```powershell
+$env:LIVE_BASE_URL="http://localhost:8000"
+pytest -m integration -q
+```
 
 For local load testing, install `.[load]`, set `LOAD_TEST_TOKEN` to a test user's JWT, and run:
 
@@ -313,7 +331,8 @@ operations, test process, or scaling guidance must be documented in the same cha
 
 - Source code is in this repository.
 - PostgreSQL data is in Docker’s `postgres_data` volume.
-- Redis data is in Docker’s `redis_data` volume.
+- Cache/rate-limit Redis data is in `redis_data`; Celery broker/result data is in
+  `redis_queue_data`.
 - Downloaded `.txt` transcript exports are user artifacts and are ignored by Git.
 - The adjacent `api keys.txt` is outside the repository and is never committed.
 

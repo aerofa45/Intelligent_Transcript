@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,10 +67,24 @@ async def action_search(
 
 
 @router.get("/collections")
-async def action_collections(db: AsyncSession = Depends(get_db)):
+async def action_collections(
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    db: AsyncSession = Depends(get_db),
+):
     user = await resolve_user(db)
     rows = (
-        (await db.execute(select(Collection).where(Collection.owner_id == user.id))).scalars().all()
+        (
+            await db.execute(
+                select(Collection)
+                .where(Collection.owner_id == user.id)
+                .order_by(Collection.created_at.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        )
+        .scalars()
+        .all()
     )
     return [
         {"id": r.id, "title": r.title, "status": r.status, "video_count": r.video_count}

@@ -7,7 +7,8 @@ about the capacity of the current single-machine Docker Compose setup.
 ## Current constraints
 
 - One PostgreSQL primary handles transactional writes and vector search.
-- One Redis instance serves the Celery broker, result backend, rate limits, and caches.
+- Cache/rate-limit Redis and Celery broker/result Redis are isolated locally, although each
+  remains a single instance.
 - Workers share one queue and one transcript-provider/IP path.
 - Transcript segments and vectors occupy the primary database.
 - Authentication and Action credentials have limited tenant-management features.
@@ -43,9 +44,9 @@ token bucket should enforce safe global and tenant-specific concurrency.
 
 ### Redis
 
-Separate Celery broker/result data from disposable API caches before high scale. Configure
-memory policies so cache eviction cannot remove queue state. At larger scale, use managed or
-clustered Redis with replication, persistence appropriate to each role, and queue-depth alerts.
+Celery broker/result data is separated from disposable API caches, so cache eviction cannot
+remove queue state. At larger scale, use replicated or clustered Redis, persistence appropriate
+to each role, and queue-depth alerts.
 
 ### Storage lifecycle
 
@@ -82,4 +83,3 @@ failure, and transcript-provider blocks. Perform backup restoration and failed-w
 Kafka, Kubernetes, database sharding, and a dedicated vector database are not automatic upgrades.
 Adopt them only when queue semantics, deployment count, write throughput, or measured search
 performance show that the simpler components cannot meet the defined objectives.
-
