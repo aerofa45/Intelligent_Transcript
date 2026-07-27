@@ -162,8 +162,13 @@ Locations: `app/tasks/celery_app.py` and `app/tasks/process.py`
 - Genuinely unavailable captions are marked `skipped` when that option is enabled.
 - An IP block stops the playlist immediately, records the video position, and schedules a
   capped exponential retry.
-- Requests wait randomly for 15–35 seconds; every 10 requests receive a random 90–180 second
-  break. These values are configurable through environment variables.
+- A Redis-backed global gate prevents separate jobs or worker processes from making transcript
+  requests concurrently. Requests are spaced by 30–60 seconds, and every 5 requests receive a
+  5–10 minute break.
+- The first YouTube IP-block response opens a shared six-hour circuit breaker. All jobs stop
+  transcript traffic during that cooldown and resume from their saved positions afterward.
+- Retries begin after six hours and increase exponentially up to 24 hours. These conservative
+  values are configurable through environment variables.
 - A playlist already queued, running, or retrying cannot be queued again.
 
 Typical state flow:

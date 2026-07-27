@@ -2,6 +2,8 @@ import asyncio
 import random
 from datetime import datetime, timedelta, timezone
 
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import delete, select
 
 from app.core.config import get_settings
@@ -16,12 +18,87 @@ from app.services.transcription import fetch_transcript
 from app.tasks.celery_app import celery_app
 
 _worker_loop: asyncio.AbstractEventLoop | None = None
+_TRANSCRIPT_GATE_KEY = "video-knowledge:transcripts:next-request-ms"
+_TRANSCRIPT_BLOCK_KEY = "video-knowledge:transcripts:blocked"
+_RESERVE_REQUEST_SLOT = """
+local block_ttl = redis.call('PTTL', KEYS[2])
+if block_ttl > 0 then
+    return -block_ttl
+end
+local server_time = redis.call('TIME')
+local now_ms = (tonumber(server_time[1]) * 1000) + math.floor(tonumber(server_time[2]) / 1000)
+local next_ms = tonumber(redis.call('GET', KEYS[1]) or '0')
+local reserved_ms = math.max(now_ms, next_ms)
+redis.call('SET', KEYS[1], reserved_ms + tonumber(ARGV[1]), 'PX', tonumber(ARGV[1]) + 120000)
+return reserved_ms - now_ms
+"""
 
 
 class TranscriptRateLimited(Exception):
     def __init__(self, delay_seconds: int):
         self.delay_seconds = delay_seconds
         super().__init__("YouTube transcript access is temporarily blocked")
+
+
+class TranscriptCircuitOpen(Exception):
+    def __init__(self, delay_seconds: int):
+        self.delay_seconds = max(1, delay_seconds)
+        super().__init__(f"Transcript circuit is open for {self.delay_seconds} more seconds")
+
+
+async def _redis_client() -> Redis:
+    return Redis.from_url(get_settings().redis_url, decode_responses=True)
+
+
+async def _reserve_transcript_request() -> None:
+    settings = get_settings()
+    interval_ms = int(
+        random.uniform(settings.transcript_delay_min_seconds, settings.transcript_delay_max_seconds)
+        * 1000
+    )
+    redis = await _redis_client()
+    try:
+        wait_ms = int(
+            await redis.eval(
+                _RESERVE_REQUEST_SLOT,
+                2,
+                _TRANSCRIPT_GATE_KEY,
+                _TRANSCRIPT_BLOCK_KEY,
+                interval_ms,
+            )
+        )
+        if wait_ms < 0:
+            raise TranscriptCircuitOpen((-wait_ms + 999) // 1000)
+        if wait_ms > 0:
+            await asyncio.sleep(wait_ms / 1000)
+            remaining = await redis.ttl(_TRANSCRIPT_BLOCK_KEY)
+            if remaining > 0:
+                raise TranscriptCircuitOpen(remaining)
+    except RedisError as exc:
+        raise TranscriptCircuitOpen(300) from exc
+    finally:
+        await redis.aclose()
+
+
+async def _open_transcript_circuit() -> None:
+    redis = await _redis_client()
+    try:
+        await redis.set(
+            _TRANSCRIPT_BLOCK_KEY,
+            "youtube-ip-blocked",
+            ex=get_settings().transcript_block_cooldown_seconds,
+            nx=True,
+        )
+    finally:
+        await redis.aclose()
+
+
+async def _transcript_circuit_ttl() -> int:
+    redis = await _redis_client()
+    try:
+        return max(0, await redis.ttl(_TRANSCRIPT_BLOCK_KEY))
+    finally:
+        await redis.aclose()
 
 
 def _is_unavailable_transcript(error: str) -> bool:
@@ -93,6 +170,7 @@ async def _process_video(video_id: str, skip_unavailable: bool) -> str:
         video.transcript_status = "processing"
         await db.commit()
     try:
+        await _reserve_transcript_request()
         language, chunks = await asyncio.to_thread(fetch_transcript, video.youtube_video_id)
         embeddings = await embed_texts([c.text for c in chunks])
         async with SessionLocal() as db:
@@ -117,10 +195,14 @@ async def _process_video(video_id: str, skip_unavailable: bool) -> str:
             await db.commit()
         TRANSCRIPT_OUTCOMES.labels("completed").inc()
         return "completed"
+    except TranscriptCircuitOpen as exc:
+        error = str(exc)
+        outcome = "blocked"
     except Exception as exc:
         error = str(exc)
         if _is_youtube_block(error):
             outcome = "blocked"
+            await _open_transcript_circuit()
         elif skip_unavailable and _is_unavailable_transcript(error):
             outcome = "skipped"
         else:
@@ -187,7 +269,7 @@ async def _run_collection(job_id: str) -> dict:
                 job.current_position = video.position
                 if outcome == "blocked":
                     job.retry_count += 1
-                    delay = _retry_delay(job.retry_count)
+                    delay = max(_retry_delay(job.retry_count), await _transcript_circuit_ttl())
                     job.status = "retrying"
                     job.error_message = "YouTube blocked transcript access; retry scheduled"
                     job.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay)

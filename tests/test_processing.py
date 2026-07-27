@@ -1,4 +1,8 @@
+import pytest
+
+import app.tasks.process as process_module
 from app.tasks.process import (
+    TranscriptCircuitOpen,
     _is_unavailable_transcript,
     _is_youtube_block,
     _pacing_delay,
@@ -26,6 +30,24 @@ def test_retry_delay_uses_exponential_backoff(monkeypatch):
     get_settings.cache_clear()
     assert [_retry_delay(attempt) for attempt in range(1, 5)] == [30, 60, 90, 90]
     get_settings.cache_clear()
+
+
+class BlockedRedis:
+    async def eval(self, *args):
+        return -65_000
+
+    async def aclose(self):
+        return None
+
+
+async def test_global_gate_stops_requests_while_circuit_is_open(monkeypatch):
+    async def fake_redis_client():
+        return BlockedRedis()
+
+    monkeypatch.setattr(process_module, "_redis_client", fake_redis_client)
+    with pytest.raises(TranscriptCircuitOpen) as exc:
+        await process_module._reserve_transcript_request()
+    assert exc.value.delay_seconds == 65
 
 
 def test_pacing_uses_longer_break_after_batch(monkeypatch):

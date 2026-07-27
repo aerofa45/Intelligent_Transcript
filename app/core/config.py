@@ -26,14 +26,15 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     rate_limit_per_minute: int = 60
     access_token_minutes: int = 480
-    transcript_retry_base_seconds: int = 300
-    transcript_retry_max_seconds: int = 7200
-    transcript_retry_max_attempts: int = 6
-    transcript_delay_min_seconds: float = 15
-    transcript_delay_max_seconds: float = 35
-    transcript_batch_size: int = 10
-    transcript_batch_break_min_seconds: float = 90
-    transcript_batch_break_max_seconds: float = 180
+    transcript_retry_base_seconds: int = 21_600
+    transcript_retry_max_seconds: int = 86_400
+    transcript_retry_max_attempts: int = 4
+    transcript_block_cooldown_seconds: int = 21_600
+    transcript_delay_min_seconds: float = 30
+    transcript_delay_max_seconds: float = 60
+    transcript_batch_size: int = 5
+    transcript_batch_break_min_seconds: float = 300
+    transcript_batch_break_max_seconds: float = 600
     discovery_cache_seconds: int = 300
     search_cache_seconds: int = 60
 

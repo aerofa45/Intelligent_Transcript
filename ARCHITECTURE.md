@@ -89,6 +89,18 @@ search responses intentionally return only the most relevant segment.
 - Redis errors degrade to uncached operation instead of failing the request.
 - Prometheus records hits, misses, writes, invalid entries, and errors.
 
+## Transcript traffic safety
+
+- A Redis Lua reservation makes request spacing global and atomic across jobs and workers.
+- The local worker runs with concurrency 1; the Redis gate remains effective if more workers are
+  introduced later.
+- Transcript requests are separated by a random 30–60 seconds.
+- Each job takes a random 5–10 minute break after every 5 transcript requests.
+- The first `RequestBlocked`, `IpBlocked`, or HTTP 429 response opens a shared six-hour circuit.
+- Jobs encountering an open circuit make no YouTube request; they record their position and
+  retry after the remaining cooldown.
+- Retry intervals start at six hours and exponentially increase to a 24-hour cap.
+
 ## Observability design
 
 - Structured JSON logs carry request IDs and route context.
