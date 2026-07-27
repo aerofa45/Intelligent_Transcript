@@ -1,80 +1,286 @@
-# Video Knowledge Production
+# Video Knowledge — MVP 1
 
-## Start locally
+Video Knowledge turns a described or linked YouTube video or playlist into a private,
+searchable transcript library. A user reviews YouTube matches, explicitly confirms the
+correct source, follows background-processing progress, searches timestamped passages,
+and downloads complete stored transcripts as text files.
 
-On Windows, use `./start-local.ps1`. It reads the YouTube key from the adjacent
-`api keys.txt` file, passes it to Docker without printing it, and removes it from
-the shell environment after startup.
+This source state is saved in Git on branch `main`, commit `996e234`, with the recoverable
+tag `mvp-1`. Later documentation commits may appear after that tag; `mvp-1` always points
+to the original working checkpoint.
 
-Production-oriented backend for discovering YouTube videos/playlists, requiring user confirmation, asynchronously importing playlist videos, creating timestamped transcript segments, embedding them into PostgreSQL/pgvector, and exposing a private ChatGPT Action search API.
+## User process
 
-## Architecture
+1. Register or sign in to the local browser application.
+2. Describe a video or playlist, or paste its YouTube URL.
+3. The API searches YouTube and displays likely video and playlist candidates.
+4. Review the title, channel, thumbnail, type, and playlist size.
+5. Explicitly click **Confirm and import**. Nothing imports before confirmation.
+6. FastAPI records the source and sends a processing job to Celery through Redis.
+7. The worker retrieves captions one video at a time and stores ordered timestamped segments.
+8. The Library displays progress, completed work, skipped videos, retry waits, and failures.
+9. Search the stored transcript library. Each result links to the exact YouTube timestamp.
+10. Click **Download full transcript** to export all currently stored segments as a `.txt` file.
 
-- FastAPI API
-- PostgreSQL 16 + pgvector
-- Redis
-- Celery worker with retries and durable jobs
-- JWT user authentication
-- Separate API-key-protected ChatGPT Action routes
-- OpenAI embeddings when configured; keyword fallback without OpenAI
-- Prometheus metrics, JSON logs, health checks, request IDs and rate limiting
-- Docker Compose and Nginx reverse proxy
+## System design
 
-## Start locally
+```text
+Browser UI
+   │ HTTPS/JWT
+   ▼
+Nginx ──► FastAPI API ──► Official YouTube Data API (discovery and metadata)
+              │
+              ├──► PostgreSQL + pgvector (durable application/transcript data)
+              │
+              └──► Redis queue ──► Celery worker ──► YouTube caption retrieval
+                                          │
+                                          └──► embeddings + transcript segments
 
-Set `YOUTUBE_API_KEY` in your shell (and optionally `OPENAI_API_KEY`), then run
-`docker compose up --build`. Safe local-development defaults are supplied for the other
-required settings; production deployments must override them.
-
-Create the first user:
-
-```bash
-curl -X POST http://localhost:8000/api/v1/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"you@example.com","password":"a-strong-password"}'
+ChatGPT Action ── X-API-Key ──► read-only Action routes ──► PostgreSQL/YouTube search
 ```
 
-Use the returned bearer token to discover and confirm a playlist.
+### Browser UI
 
-```bash
-curl -X POST http://localhost:8000/api/v1/library/discover \
-  -H 'Authorization: Bearer TOKEN' -H 'Content-Type: application/json' \
-  -d '{"query":"Abdul Bari DSA playlist around 80 videos"}'
+Location: `app/web/`
+
+- Plain HTML, CSS, and JavaScript served by FastAPI.
+- Stores the JWT access token in browser local storage.
+- Supports discovery, explicit confirmation, job polling, semantic search, library status,
+  and authenticated full-transcript downloads.
+- It does not contain API secrets and cannot directly access PostgreSQL or Redis.
+
+### Nginx
+
+Location: `nginx/default.conf`
+
+- Provides the local reverse-proxy boundary.
+- For production, this layer should terminate HTTPS or sit behind a managed TLS load balancer.
+
+### FastAPI application
+
+Locations: `app/main.py`, `app/api/`, and `app/schemas/`
+
+- Validates request bodies and authentication.
+- Applies request IDs, JSON logging, rate limiting, CORS, health checks, and metrics.
+- Calls the official YouTube Data API for discovery and metadata.
+- Requires an exact title confirmation before creating an import.
+- Writes collections, videos, and jobs to PostgreSQL before queueing background work.
+- Exposes separate JWT-protected application routes and API-key-protected Action routes.
+
+Main route groups:
+
+| Route | Authentication | Purpose |
+| --- | --- | --- |
+| `/api/v1/auth/*` | Registration/login | User account and JWT issuance |
+| `/api/v1/library/discover` | JWT | Search YouTube for candidates |
+| `/api/v1/library/confirm` | JWT | Confirm and queue an import |
+| `/api/v1/library/jobs/{id}` | JWT | Read processing progress/failures |
+| `/api/v1/library/search` | JWT | Search stored transcript segments |
+| `/api/v1/library/collections` | JWT | List the user’s imported sources |
+| `/api/v1/library/collections/{id}/transcript.txt` | JWT | Download complete stored text |
+| `/api/v1/action/*` | `X-API-Key` | Safe discovery/read/search for ChatGPT |
+| `/health/live`, `/health/ready` | None | Container health checks |
+| `/metrics` | Internal | Prometheus metrics |
+
+### PostgreSQL and pgvector
+
+Locations: `app/models/`, `app/db/`, and `alembic/versions/`
+
+PostgreSQL is the durable source of truth. Docker stores it in the named `postgres_data`
+volume; Git does not contain the database contents.
+
+```text
+users 1 ── * collections 1 ── * videos 1 ── * transcript_segments
+                         └──── * processing_jobs
 ```
 
-Confirm only after reviewing candidates (videos and playlists are both supported):
+#### `users`
 
-```bash
-curl -X POST http://localhost:8000/api/v1/library/confirm \
-  -H 'Authorization: Bearer TOKEN' -H 'Content-Type: application/json' \
-  -d '{"kind":"playlist","youtube_id":"PLAYLIST_ID","expected_title":"Algorithms"}'
+| Field | Meaning |
+| --- | --- |
+| `id` | UUID-style primary key |
+| `email` | Unique login identity |
+| `password_hash` | One-way password hash; plaintext is not stored |
+| `is_active` | Account access switch |
+| `created_at` | Creation timestamp |
+
+#### `collections`
+
+One confirmed video or playlist owned by a user.
+
+| Field group | Meaning |
+| --- | --- |
+| `owner_id` | Tenant/user boundary |
+| `source_kind`, `source_id` | `video` or `playlist` and its YouTube ID |
+| `title`, `description`, `channel_title` | Confirmed YouTube metadata |
+| `video_count` | Number of videos discovered for processing |
+| `status` | Overall import state |
+
+The combination `(owner_id, source_kind, source_id)` is unique.
+
+#### `videos`
+
+One video inside a collection.
+
+Important fields are `youtube_video_id`, `position`, `title`, `transcript_status`,
+`transcript_language`, and `error_message`. Completed, skipped, failed, and waiting videos
+are therefore independently traceable.
+
+#### `transcript_segments`
+
+| Field | Meaning |
+| --- | --- |
+| `video_id` | Parent video |
+| `sequence` | Stable segment order within the video |
+| `start_seconds`, `end_seconds` | Timestamp boundaries |
+| `text` | Complete text for this segment |
+| `embedding` | 1,536-dimensional search vector |
+
+Segments have time-order constraints and a pgvector HNSW cosine index. The database stores
+the full available transcript as ordered segments; search results display only the best
+matching segments. The download endpoint reconstructs the complete stored text in order.
+
+#### `processing_jobs`
+
+Tracks `total`, `completed`, `failed`, `current_position`, `retry_count`, `next_retry_at`,
+`skip_unavailable`, Celery task identity, timestamps, status, and the latest error.
+
+Schema changes are versioned by Alembic:
+
+- `0001_initial`: users, collections, videos, jobs, transcript segments, and pgvector index.
+- `0002_skip_unavailable`: per-job unavailable-caption behavior.
+- `0003_resumable_jobs`: checkpoint position and scheduled retry state.
+
+### Redis and Celery
+
+Locations: `app/tasks/celery_app.py` and `app/tasks/process.py`
+
+- Redis carries Celery messages and stores API rate-limit counters.
+- Celery acknowledges work late, tracks task state, limits task duration, and processes with
+  low prefetch so one worker does not reserve too many playlists.
+- Each completed transcript is committed before moving to the next video.
+- Completed videos are skipped on resume and are never downloaded again.
+- Genuinely unavailable captions are marked `skipped` when that option is enabled.
+- An IP block stops the playlist immediately, records the video position, and schedules a
+  capped exponential retry.
+- Requests wait randomly for 15–35 seconds; every 10 requests receive a random 90–180 second
+  break. These values are configurable through environment variables.
+- A playlist already queued, running, or retrying cannot be queued again.
+
+Typical state flow:
+
+```text
+queued ──► running ──► completed
+                  ├──► completed_with_errors
+                  ├──► retrying ──► running
+                  └──► failed
 ```
 
-Poll `/api/v1/library/jobs/{job_id}` and search with `/api/v1/library/search`.
+### Transcript adapter
 
-## ChatGPT Action
+Location: `app/services/transcription.py`
 
-1. Deploy behind HTTPS.
-2. Replace the server URL in `openapi-action.yaml`.
-3. Add it to a private custom GPT Action.
-4. Configure `X-API-Key` using `ACTION_API_KEY`.
-5. Ensure the `X-User-Email` header identifies a registered account.
-6. Paste `GPT_INSTRUCTIONS.md` into the GPT instructions.
+- Retrieves an available English transcript first, then falls back to another available
+  language.
+- Converts caption entries into ordered chunks of approximately 900 characters while
+  preserving start and end timestamps.
+- Uses `youtube-transcript-api`, which is not an official Google transcript-download API.
+  Availability can change, and IP blocking remains possible.
 
-The Action deliberately cannot start imports. A user must confirm and initiate large processing jobs in the authenticated app, reducing accidental cost and abuse.
+### Embeddings and semantic search
 
-## Important compliance note
+Locations: `app/services/embeddings.py` and `app/services/search.py`
 
-The automatic transcript adapter uses `youtube-transcript-api`, which is not an official YouTube Data API transcript-download endpoint. Availability can change and use must comply with YouTube terms and applicable rights. For a commercial service, add an authorized-media upload flow and an official owner-authorized captions integration; do not promise extraction from every public video.
+- When `OPENAI_API_KEY` is configured, the application uses the configured OpenAI embedding
+  model.
+- Without that key, it creates deterministic local lexical vectors, allowing a zero-cost MVP.
+- Search is always restricted to the authenticated owner’s collections.
+- pgvector cosine distance selects the best segments and the API creates timestamped YouTube
+  watch links.
 
-## Production hardening still expected before public launch
+### ChatGPT Action boundary
 
-- Managed secret storage and TLS certificates
-- Email verification/password reset or SSO
-- Billing and per-user quotas
-- Malware scanning for uploaded files
-- Object storage for uploaded media
-- Sentry/OpenTelemetry and centralized dashboards
-- Backup/restore drills
-- Legal review, privacy policy, acceptable-use policy and deletion/export workflows
-- A migration generated with Alembic for the current models
+Locations: `app/api/routes/action.py`, `openapi-action.yaml`, and `GPT_INSTRUCTIONS.md`
+
+- Uses a separate `X-API-Key`, not a browser JWT.
+- Resolves one configured application user through `ACTION_USER_EMAIL`.
+- Can discover, list collections, and search transcripts.
+- Cannot confirm imports, start jobs, change data, or delete data.
+- Production use requires HTTPS and per-tenant credentials/isolation improvements.
+
+## Local operation
+
+Prerequisites: Docker Desktop and PowerShell.
+
+From this directory, run:
+
+```powershell
+.\start-local.ps1
+```
+
+The helper reads the YouTube API key from the adjacent `api keys.txt`, injects it into Docker
+without printing it, and removes it from the shell environment after startup. Secrets are
+excluded from Git.
+
+Open [http://localhost:8000](http://localhost:8000). Useful checks:
+
+```powershell
+docker compose ps
+curl.exe http://localhost:8000/health/ready
+```
+
+Stop services without deleting data:
+
+```powershell
+docker compose stop
+```
+
+Do not run `docker compose down -v` unless the PostgreSQL and Redis volumes should be deleted.
+
+## Configuration
+
+See `.env.example` for every setting. Important groups include:
+
+- Security: `SECRET_KEY`, `ACTION_API_KEY`, `ACTION_USER_EMAIL`, `ALLOWED_ORIGINS`.
+- Infrastructure: `DATABASE_URL`, `REDIS_URL`, `PUBLIC_BASE_URL`.
+- Providers: `YOUTUBE_API_KEY`, optional `OPENAI_API_KEY`.
+- Processing: retry limits, request delay range, batch size, and batch-break range.
+- Limits: playlist size, upload size, token lifetime, and API rate limit.
+
+## Tests
+
+Tests live in `tests/` and cover URL parsing, transcript chunking, local embeddings, block versus
+unavailable classification, exponential retry timing, and pacing/batch breaks.
+
+The current verified MVP result is 12 passing tests with clean Ruff checks.
+
+## Git recovery
+
+The local repository behaves like GitHub history even though it has not been pushed anywhere.
+
+```powershell
+git log --oneline --decorate
+git status
+git diff mvp-1
+```
+
+The immutable `mvp-1` tag identifies the original working MVP checkpoint. Ask before restoring
+it because rollback commands can discard later uncommitted changes.
+
+## Data and generated exports
+
+- Source code is in this repository.
+- PostgreSQL data is in Docker’s `postgres_data` volume.
+- Redis data is in Docker’s `redis_data` volume.
+- Downloaded `.txt` transcript exports are user artifacts and are ignored by Git.
+- The adjacent `api keys.txt` is outside the repository and is never committed.
+
+## Production limitations
+
+Before a public deployment, add managed secrets, HTTPS, backups and restore drills, tenant-level
+Action credentials, stronger database tenant isolation, pagination, centralized monitoring,
+CI deployment gates, load tests, account recovery/verification, deletion/export workflows,
+and legal review. For high-volume transcript retrieval, consider an approved provider or an
+optional rotating residential proxy only after explicit cost approval.
+
+For a compact architecture-only reference, see [ARCHITECTURE.md](ARCHITECTURE.md).
