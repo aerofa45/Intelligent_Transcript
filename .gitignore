@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.env
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+postgres_data/
+redis_data/
+*-full-transcript.txt

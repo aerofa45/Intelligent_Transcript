@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Video Knowledge</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header><a class="brand" href="/">VK <span>Video Knowledge</span></a><button id="logout" class="ghost hidden">Log out</button></header>
+  <main>
+    <section id="auth" class="card auth">
+      <p class="eyebrow">PRIVATE TRANSCRIPT LIBRARY</p>
+      <h1>Turn a YouTube library into searchable knowledge.</h1>
+      <p class="lede">Find a video or playlist, confirm exactly what you want, and search every timestamp.</p>
+      <form id="authForm">
+        <label>Email<input id="email" type="email" required autocomplete="email"></label>
+        <label>Password<input id="password" type="password" minlength="10" required autocomplete="current-password"></label>
+        <button type="submit">Log in</button>
+        <button type="button" id="register" class="secondary">Create account</button>
+      </form>
+      <p id="authMessage" class="message"></p>
+    </section>
+
+    <div id="workspace" class="hidden">
+      <section class="hero">
+        <p class="eyebrow">DISCOVER → CONFIRM → IMPORT → SEARCH</p>
+        <h1>Your videos, finally queryable.</h1>
+        <form id="discoverForm" class="searchbar"><input id="query" placeholder="Describe a video or paste a YouTube URL" minlength="3" required><button>Find matches</button></form>
+        <p id="discoverMessage" class="message"></p>
+      </section>
+
+      <section id="candidatesSection" class="hidden">
+        <div class="section-title"><h2>Review and confirm</h2><span>Nothing imports until you click Confirm</span></div>
+        <label class="skip-option" style="display:flex;align-items:center;gap:10px;margin-bottom:16px"><input id="skipUnavailable" type="checkbox" checked style="width:auto"> Skip videos whose transcripts are unavailable</label>
+        <div id="candidates" class="grid"></div>
+      </section>
+
+      <section>
+        <div class="section-title"><h2>Transcript search</h2><span>Semantic results link to the exact timestamp</span></div>
+        <form id="searchForm" class="searchbar"><input id="searchQuery" placeholder="What did these videos say about…?" minlength="2" required><button>Search</button></form>
+        <div id="results" class="results"></div>
+      </section>
+
+      <section>
+        <div class="section-title"><h2>Library</h2><button id="refresh" class="ghost">Refresh</button></div>
+        <div id="collections" class="library"></div>
+      </section>
+    </div>
+  </main>
+  <div id="toast" role="status"></div>
+  <script src="/app.js?v=4"></script>
+</body>
+</html>

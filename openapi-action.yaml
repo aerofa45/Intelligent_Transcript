@@ -1,0 +1,55 @@
+openapi: 3.1.0
+info:
+  title: Personal Video Knowledge Library
+  version: 1.0.0
+servers:
+  - url: https://YOUR-DOMAIN.example.com/api/v1/action
+paths:
+  /discover:
+    post:
+      operationId: discoverYouTubeContent
+      summary: Find likely YouTube videos or playlists from a description or URL.
+      security: [{ApiKeyAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: {type: string}
+                max_results: {type: integer, default: 5, minimum: 1, maximum: 10}
+      responses:
+        '200': {description: Candidate videos and playlists}
+  /collections:
+    get:
+      operationId: listVideoCollections
+      summary: List imported transcript collections.
+      security: [{ApiKeyAuth: []}]
+      responses:
+        '200': {description: Imported collections}
+  /search:
+    post:
+      operationId: searchVideoTranscripts
+      summary: Search imported transcript passages and return timestamped source links.
+      security: [{ApiKeyAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: {type: string}
+                collection_id: {type: [string, 'null']}
+                limit: {type: integer, default: 8, minimum: 1, maximum: 20}
+      responses:
+        '200': {description: Timestamped transcript matches}
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key

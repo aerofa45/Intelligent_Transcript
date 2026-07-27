@@ -1,0 +1,42 @@
+from app.tasks.process import (
+    _is_unavailable_transcript,
+    _is_youtube_block,
+    _pacing_delay,
+    _retry_delay,
+)
+
+
+def test_disabled_subtitles_are_skippable():
+    assert _is_unavailable_transcript("Subtitles are disabled for this video")
+
+
+def test_temporary_youtube_block_is_not_skipped():
+    assert not _is_unavailable_transcript("YouTube is blocking requests from your IP")
+
+
+def test_temporary_youtube_block_is_retryable():
+    assert _is_youtube_block("YouTube is blocking requests from your IP")
+
+
+def test_retry_delay_uses_exponential_backoff(monkeypatch):
+    monkeypatch.setenv("TRANSCRIPT_RETRY_BASE_SECONDS", "30")
+    monkeypatch.setenv("TRANSCRIPT_RETRY_MAX_SECONDS", "90")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    assert [_retry_delay(attempt) for attempt in range(1, 5)] == [30, 60, 90, 90]
+    get_settings.cache_clear()
+
+
+def test_pacing_uses_longer_break_after_batch(monkeypatch):
+    monkeypatch.setenv("TRANSCRIPT_DELAY_MIN_SECONDS", "15")
+    monkeypatch.setenv("TRANSCRIPT_DELAY_MAX_SECONDS", "35")
+    monkeypatch.setenv("TRANSCRIPT_BATCH_SIZE", "10")
+    monkeypatch.setenv("TRANSCRIPT_BATCH_BREAK_MIN_SECONDS", "90")
+    monkeypatch.setenv("TRANSCRIPT_BATCH_BREAK_MAX_SECONDS", "180")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    assert 15 <= _pacing_delay(9) <= 35
+    assert 90 <= _pacing_delay(10) <= 180
+    get_settings.cache_clear()
